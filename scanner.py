@@ -1,22 +1,21 @@
 import asyncio
 import csv
 import os
-
-
-
-import os
-
 import httpx
 from dotenv import load_dotenv
+
+load_dotenv()  # <-- this line was missing, this is the critical fix
 
 LOGIN_URL = os.getenv("LOGIN_URL")
 LOGIN_USER = os.getenv("LOGIN_USER")
 LOGIN_PASS = os.getenv("LOGIN_PASS")
-TARGET = os.getenv("TARGET") # the actual endpoint you're fuzzing
+TARGET = os.getenv("TARGET")
+WORDLIST = os.getenv("WORDLIST", "payloads.txt")
+CONCURRENCY = int(os.getenv("CONCURRENCY", 20))
 PAYLOAD_MARKER = "FUZZ"
-WORDLIST = "payloads.txt"
-CONCURRENCY = 20  # tune this; too high = you get blocked/rate-limited by target
 
+if not all([LOGIN_URL, LOGIN_USER, LOGIN_PASS, TARGET]):
+    raise ValueError("One or more variables failed to load from .env — check your .env file exists and has real values")
 
 async def login(client):
     """Logs in once, returns the authenticated client's cookies.
