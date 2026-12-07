@@ -3,6 +3,7 @@ import csv
 import os
 import httpx
 from dotenv import load_dotenv
+import openai
 
 load_dotenv()  # <-- this line was missing, this is the critical fix
 
