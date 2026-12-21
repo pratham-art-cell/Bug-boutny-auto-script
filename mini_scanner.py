@@ -39,6 +39,7 @@ or add --benchmark/--metrics-out to a live scan.
 """
 import argparse
 import base64
+import copy
 import json
 import re
 import sys
@@ -803,6 +804,26 @@ def test_point(session, pt, scope, delay, findings, o):
     return "completed"
 
 
+def _new_worker_session(base):
+    """A per-thread Session for parallel probing.
+
+    requests.Session and its cookie jar are not thread-safe: concurrent
+    workers sharing one jar can race on Set-Cookie/redirect handling, and
+    iterating the jar (cookie points) while another thread mutates it can
+    raise or read a torn state. Each worker gets its own jar, seeded once from
+    `base`, while sharing base's urllib3 connection pools (which ARE
+    thread-safe) so parallelism adds no extra sockets or memory.
+    """
+    s = requests.Session()
+    s.headers.update(base.headers)
+    s.verify = base.verify
+    s._read_to = getattr(base, "_read_to", 30)
+    s.adapters = base.adapters                 # shared, thread-safe pools
+    for c in base.cookies:
+        s.cookies.set_cookie(copy.copy(c))
+    return s
+
+
 def main():
     ap = argparse.ArgumentParser(description="mini_scanner 6.0 - detection-only web scanner (learning).")
     source = ap.add_mutually_exclusive_group(required=True)
@@ -811,6 +832,8 @@ def main():
     ap.add_argument("--benchmark", metavar="JSON", help="Local labeled cases, surface inventory and auth review")
     ap.add_argument("--metrics-out", metavar="JSON", help="Save a separate aggregate metrics report")
     ap.add_argument("--scope", action="append", default=[])
+    ap.add_argument("--authorized", action="store_true",
+                    help="Confirm you own the target or have written authorization to test it")
     ap.add_argument("--cookie", default="")
     ap.add_argument("--max-pages", type=int, default=50)
     ap.add_argument("--delay", type=float, default=0.5)
@@ -827,7 +850,8 @@ def main():
     ap.add_argument("--login-userfield", default="username")
     ap.add_argument("--login-passfield", default="password")
     ap.add_argument("--workers", type=int, default=1,
-                    help="Parallel workers for point testing (default 1; >1 is faster but raises request rate)")
+                    help="Parallel workers for point testing (default 1; each worker keeps its own "
+                         "cookies; time-based probes stay serialized, so speedup is smaller with them on)")
     ap.add_argument("--out", default="findings.json")
     args = ap.parse_args()
     try:
@@ -840,6 +864,9 @@ def main():
             return
     except (OSError, ValueError) as exc:
         ap.error(str(exc))
+
+    if not args.authorized:
+        ap.error("live scanning requires --authorized; use it only for targets you are permitted to test")
 
     if requests is None:
         _load_dependencies()
@@ -889,8 +916,17 @@ def main():
     print(f"\n[*] {len(points)} injection point(s). Probing (high/medium/low = confidence)...\n")
 
     o = {"samples": args.samples, "fast": args.fast, "time": not args.no_time, "sleep": args.sleep}
+    workers = max(1, args.workers)
 
     active_workers = peak_workers = 0
+    worker_local = threading.local()
+
+    def worker_session():
+        s = getattr(worker_local, "s", None)
+        if s is None:
+            s = _new_worker_session(session)
+            worker_local.s = s
+        return s
 
     def run_pt(pt):
         nonlocal active_workers, peak_workers
@@ -898,7 +934,10 @@ def main():
             active_workers += 1
             peak_workers = max(peak_workers, active_workers)
         try:
-            return test_point(session, pt, scope, args.delay, findings, o)
+            # Single-worker runs reuse the one session unchanged; parallel runs
+            # get a thread-local session so the cookie jar is never shared.
+            sess = session if workers == 1 else worker_session()
+            return test_point(sess, pt, scope, args.delay, findings, o)
         except Exception as e:
             print(f"  [!] error testing {pt.get('loc')}:{pt.get('target')}: {e}")
             return "failed"
@@ -906,11 +945,11 @@ def main():
             with _LOCK:
                 active_workers -= 1
 
-    workers = max(1, args.workers)
     if workers == 1:
         outcomes = [run_pt(pt) for pt in points]
     else:
-        print(f"[*] testing with {workers} parallel workers (timing probes stay serialized)\n")
+        print(f"[*] testing with {workers} parallel workers "
+              f"(cookies isolated per worker; timing probes stay serialized)\n")
         with ThreadPoolExecutor(max_workers=workers) as ex:
             outcomes = list(ex.map(run_pt, points))
 

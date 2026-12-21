@@ -85,10 +85,11 @@ command injection, stability re-check for reflection). Findings carry a confiden
 ```bash
 # PortSwigger lab (pass both cookies so the TrackingId cookie is tested too)
 python mini_scanner.py https://LAB-ID.web-security-academy.net/ \
-    --cookie "session=SESS; TrackingId=TRACK"
+    --authorized --cookie "session=SESS; TrackingId=TRACK"
 
 # Authorized authenticated scan, gentle, with JS rendering
 python mini_scanner.py https://site/ \
+    --authorized \
     --login-url https://site/login --login-user alice --login-pass s3cr3t \
     --render --delay 1.5 --max-pages 30
 
@@ -100,6 +101,7 @@ python mini_scanner.py --evaluate findings.json --benchmark labels.json --metric
 
 | Flag | Purpose |
 | --- | --- |
+| `--authorized` | Required for live scanning; confirms you own the target or have written authorization. |
 | `--cookie "k=v; k2=v2"` | Cookies to send **and** test as injection points. |
 | `--scope HOST` | Add an extra in-scope hostname (repeatable). Target host is always in scope. |
 | `--login-url / --login-user / --login-pass` | Best-effort CSRF-aware login for authenticated coverage. Verify it worked. |

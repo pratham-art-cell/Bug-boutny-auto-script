@@ -155,6 +155,13 @@ class ReportingTests(unittest.TestCase):
         self.assertIsNone(data["run"])
         self.assertNotIn("fixture:", self.report.read_text())
 
+    def test_live_cli_requires_authorization_confirmation_before_session(self):
+        with patch.object(scanner, "requests") as requests:
+            with self.assertRaises(SystemExit) as error:
+                self.invoke("https://example.invalid", "--out", self.out)
+            self.assertEqual(error.exception.code, 2)
+            requests.Session.assert_not_called()
+
     def test_streamed_files_match_in_memory_report(self):
         labels = metrics.read_json(LABELS)
         findings = metrics.read_json(FINDINGS)
@@ -223,7 +230,7 @@ class ReportingTests(unittest.TestCase):
                 patch.dict(scanner._STATS):
             for workers in (1, 2):
                 with self.subTest(workers=workers):
-                    self.invoke("https://example.invalid", "--out", self.out, "--workers", workers,
+                    self.invoke("https://example.invalid", "--authorized", "--out", self.out, "--workers", workers,
                                 "--metrics-out", self.report, "--benchmark", LABELS)
                     self.assertEqual(metrics.read_json(self.out), [])
                     run = metrics.read_json(self.report)["run"]
@@ -240,6 +247,59 @@ class ReportingTests(unittest.TestCase):
                     self.assertEqual(inventory["points_tested"]["rate"], 1/9)
                     self.assertEqual(inventory["endpoints_tested"]["rate"], 1/8)
                     json.dumps(run, allow_nan=False)
+
+
+class WorkerSessionTests(unittest.TestCase):
+    """--workers >1 must not share a cookie jar across threads."""
+
+    def test_each_worker_gets_an_isolated_jar_but_shares_pools(self):
+        import requests
+        base = requests.Session()
+        base.verify = False
+        base._read_to = 42
+        base.cookies.set("session", "abc")
+        a = scanner._new_worker_session(base)
+        b = scanner._new_worker_session(base)
+        # Distinct Session objects and distinct cookie jars per worker.
+        self.assertIsNot(a, b)
+        self.assertIsNot(a.cookies, b.cookies)
+        self.assertIsNot(a.cookies, base.cookies)
+        # Seeded from the base session (auth cookie carried into each worker).
+        self.assertEqual(a.cookies.get("session"), "abc")
+        self.assertEqual(b.cookies.get("session"), "abc")
+        self.assertFalse(a.verify)
+        self.assertEqual(a._read_to, 42)
+        # Connection pools are shared (no extra sockets / memory).
+        self.assertIs(a.adapters, base.adapters)
+        # A cookie set on one worker leaks to neither the base nor its peers.
+        a.cookies.set("leak", "1")
+        self.assertIsNone(base.cookies.get("leak"))
+        self.assertIsNone(b.cookies.get("leak"))
+
+    def test_parallel_run_uses_a_distinct_session_per_thread(self):
+        seen, lock = set(), scanner.threading.Lock()
+
+        def fake_crawl(*args):
+            return [{"loc": "param", "method": "GET", "action": f"https://t/{i}", "target": "a"}
+                    for i in range(8)]
+
+        def record(session, point, *args):
+            with lock:
+                seen.add(id(session))
+            return "completed"
+
+        import requests
+        with patch.object(scanner, "passive_checks"), patch.object(scanner, "crawl", fake_crawl), \
+                patch.object(scanner, "test_point", record), patch.dict(scanner._STATS):
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "f.json"
+                output = io.StringIO()
+                with patch.object(sys, "argv", ["mini_scanner.py", "https://t/", "--authorized",
+                                                "--workers", "4", "--out", str(out)]), \
+                        redirect_stdout(output), redirect_stderr(output):
+                    scanner.main()
+        # Several distinct per-thread sessions were used, never just one shared jar.
+        self.assertGreater(len(seen), 1)
 
 
 if __name__ == "__main__":

@@ -62,36 +62,38 @@ class _ReportReader:
                 self.buffer = tail + more
                 self.pos = 0
 
-    def _batch(self):
+    def _complete_batch(self):
         # Try a slice ending at the last complete object in this buffer.
         # Only the decoder can tell if the brace is inside a string or nested value.
-        stop = self.buffer.rfind("}", self.pos) + 1
-        if not stop:
+        candidate_end = self.buffer.rfind("}", self.pos) + 1
+        if not candidate_end:
             return None
         try:
-            items, end = self.decode("[" + self.buffer[self.pos:stop] + "]")
+            batch, decoded_end = self.decode(
+                "[" + self.buffer[self.pos:candidate_end] + "]")
         except json.JSONDecodeError:
             return None
         # Exclude the opening bracket and leave any real closing bracket unread.
-        self.pos += end - 2
-        return items
+        self.pos += decoded_end - len("[]")
+        return batch
 
     def rows(self):
         self.expect("[")
         if self.peek() == "]":
             self.pos += 1
             return
-        fallback = None
+        last_batch_buffer = None
         while True:
             if self.peek() != "{":
                 raise ValueError("Expected a JSON object in the array")
-            batch = self._batch() if self.buffer is not fallback else None
+            batch = (self._complete_batch()
+                     if self.buffer is not last_batch_buffer else None)
             if batch is None:
                 # Avoid repeatedly attempting the same invalid batch boundary.
-                fallback = self.buffer
+                last_batch_buffer = self.buffer
                 yield self.value()
             else:
-                fallback = None
+                last_batch_buffer = None
                 yield from batch
                 del batch
             if self.peek() == "]":
