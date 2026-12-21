@@ -1,2 +1,12 @@
-httpx
-python-dotenv
+# Direct dependencies for the Bug bounty scanners.
+# Pinned to the versions currently in .venv; pip resolves transitive deps.
+#   pip install -r requirements.txt
+
+requests==2.34.2          # mini_scanner.py, burtforce.py  (sync HTTP)
+beautifulsoup4==4.15.0    # mini_scanner.py                (HTML parsing)
+httpx==0.28.1             # scanner.py                     (async fuzzer)
+python-dotenv==1.2.4      # scanner.py, burtforce.py       (.env loading)
+
+# Optional - only for mini_scanner.py --render (JavaScript crawling):
+#   pip install playwright
+#   playwright install chromium

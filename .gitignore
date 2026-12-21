@@ -1,5 +1,8 @@
 .env
 results.csv
+findings.json
 __pycache__/
 *.pyc
 venv/
+.venv/
+.vscode/
