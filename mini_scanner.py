@@ -1,7 +1,7 @@
 """mini_scanner 6.0 - detection-only web vulnerability scanner (learning / authorized use).
 
-Confirmation-first by design (precision over noise): every active finding is
-re-tested or signature-gated before it is recorded.
+Findings are candidates. Use --evaluate findings.json --benchmark labels.json
+to measure accuracy offline against independently labeled cases.
 
 Coverage: query params, form fields (CSRF/submit kept as unmutated siblings),
 cookies, REST/MVC path-segment IDs, robots.txt + sitemap.xml seeds, optional
@@ -15,23 +15,57 @@ disclosure, directory listing, dangerous HTTP methods, security-header /
 weak-CSP / cookie-flag misconfig.
 
 DETECT & REPORT only. Run only against targets you are authorized to test.
+
+Measuring quality (implemented in scan_metrics.py; see METRICS.md):
+  Accuracy    Precision = TP/(TP+FP), Recall = TP/(TP+FN), F1, and the
+              false-positive rate - scored only against an independently
+              labeled --benchmark. Precision and recall trade off: tuned for
+              recall a scanner floods you with false alarms, tuned for
+              precision it misses things. This tool favors precision (confirm
+              before reporting), so its recall is deliberately partial.
+  Coverage    Attack-surface (inventory points/endpoints discovered vs tested),
+              vuln-class breadth, and auth (login/session) coverage - usually
+              the real limiter, not payload quality.
+  Performance Throughput (req/s, pages/min), requests per finding and per
+              confirmed true positive, CPU, peak RAM, worker concurrency.
+  Ceiling     Automated checks find pattern-shaped bugs (SQLi/XSS/SSTI/LFI/
+              misconfig). They do NOT establish access-control / IDOR,
+              business-logic flaws, or chained multi-step exploits - a human
+              must review those. Treat every finding as a candidate.
+
+Score a saved run offline (makes no requests):
+  python mini_scanner.py --evaluate findings.json --benchmark labels.json
+or add --benchmark/--metrics-out to a live scan.
 """
 import argparse
 import base64
 import json
 import re
 import sys
+import threading
 import time
 import uuid
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urljoin, urlparse, urlunparse, urldefrag, parse_qsl
 
-try:
-    import requests
-    from bs4 import BeautifulSoup
-except ImportError:
-    sys.exit("Missing dependencies. Activate your venv, then:  "
-             "pip install requests beautifulsoup4")
+import scan_metrics as metrics
+
+requests = BeautifulSoup = None
+
+
+def _load_dependencies():
+    global requests, BeautifulSoup
+    try:
+        import requests
+        from bs4 import BeautifulSoup
+    except ImportError:
+        requests = BeautifulSoup = None
+
+
+# Preserve the existing module API while keeping the offline CLI lightweight.
+if __name__ != "__main__":
+    _load_dependencies()
 
 SQL_ERRORS = [
     r"SQL syntax.*MySQL", r"Warning.*\Wmysqli?_", r"valid MySQL result",
@@ -105,6 +139,16 @@ SENSITIVE_FILES = [
 ]
 
 
+# Output labels, including informational types. These are not verified CWE coverage.
+DETECTABLE = ["sqli", "cmdi", "ssti", "xss", "reflection", "lfi", "crlf",
+              "open-redirect", "cors", "host-header", "methods", "xst",
+              "exposure", "secret", "error-disclosure", "misconfig", "info", "anomaly"]
+
+_LOCK = threading.Lock()          # guards the findings dict and the counters
+_TIMING_LOCK = threading.Lock()   # serializes timing probes so concurrency can't skew them
+_STATS = {"requests": 0, "html_pages": 0}
+
+
 class Scope:
     def __init__(self, hosts):
         self.hosts = {h.lower() for h in hosts}
@@ -122,6 +166,8 @@ def _send_once(session, method, url, params, data, cookies, headers, timeout):
     idempotent = method in ("GET", "HEAD", "OPTIONS", "TRACE")
     resp = None
     for attempt in range(2):
+        with _LOCK:
+            _STATS["requests"] += 1
         try:
             resp = session.request(method, url, params=params, data=data,
                                    cookies=cookies, headers=headers,
@@ -347,6 +393,7 @@ def crawl(session, start, scope, delay, max_pages, findings):
         add_path_points(url, points)
         if "text/html" not in r.headers.get("Content-Type", ""):
             continue
+        _STATS["html_pages"] += 1
         print(f"[crawl] {url}  ({r.status_code}, {len(r.content)} bytes)")
         scan_body(findings, url, r.text)
         if ("<title>Index of /" in r.text or "<h1>Index of /" in r.text
@@ -395,19 +442,22 @@ def similar(a, b, tol):
 
 
 def baseline(session, pt, scope, delay, samples):
-    resps = []
+    # Keep only scalars + the final response; never retain every sampled body.
+    lens, min_time, last = [], None, None
     for _ in range(max(2, samples)):
         r = send_point(session, pt, "1", scope, delay)
         if r is None:
             return None
-        resps.append(r)
-    lens = [len(r.content) for r in resps]
+        lens.append(len(r.content))
+        elapsed = r.elapsed.total_seconds()
+        min_time = elapsed if min_time is None else min(min_time, elapsed)
+        last = r
     spread = max(lens) - min(lens)
     soft = max(50, int(max(lens) * 0.05))
-    return {"status": resps[-1].status_code, "len": lens[-1], "tol": soft + spread,
-            "dynamic": spread > soft, "time": min(r.elapsed.total_seconds() for r in resps),
-            "sqlerror": bool(SQL_ERROR_RE.search(resps[-1].text)),
-            "lfi": bool(LFI_RE.search(resps[-1].text))}
+    return {"status": last.status_code, "len": lens[-1], "tol": soft + spread,
+            "dynamic": spread > soft, "time": min_time,
+            "sqlerror": bool(SQL_ERROR_RE.search(last.text)),
+            "lfi": bool(LFI_RE.search(last.text))}
 
 
 # ---- detectors (each returns evidence or None; all detection-only) --------
@@ -448,20 +498,22 @@ def _delay_confirmed(session, pt, base, scope, delay, tmpl, sleep):
     2) a SLEEP(0) control must be fast.
     3) TWO SLEEP(N) probes must each exceed the control by >= 0.7*sleep.
     Keys off the control (cancels fixed per-payload overhead); linear jitter or
-    a uniformly-slow endpoint cannot satisfy it."""
+    a uniformly-slow endpoint cannot satisfy it. Serialized across threads so
+    concurrent workers cannot inflate each other's measured timing."""
     margin = sleep * 0.7
-    probe = send_point(session, pt, tmpl.format(n=sleep), scope, delay)
-    if probe is None or probe.elapsed.total_seconds() < base["time"] + margin:
-        return False
-    ctrl = send_point(session, pt, tmpl.format(n=0), scope, delay)
-    if ctrl is None or ctrl.elapsed.total_seconds() > base["time"] + sleep * 0.5:
-        return False
-    c = ctrl.elapsed.total_seconds()
-    for _ in range(2):
-        s = send_point(session, pt, tmpl.format(n=sleep), scope, delay)
-        if s is None or s.elapsed.total_seconds() - c < margin:
+    with _TIMING_LOCK:
+        probe = send_point(session, pt, tmpl.format(n=sleep), scope, delay)
+        if probe is None or probe.elapsed.total_seconds() < base["time"] + margin:
             return False
-    return True
+        ctrl = send_point(session, pt, tmpl.format(n=0), scope, delay)
+        if ctrl is None or ctrl.elapsed.total_seconds() > base["time"] + sleep * 0.5:
+            return False
+        c = ctrl.elapsed.total_seconds()
+        for _ in range(2):
+            s = send_point(session, pt, tmpl.format(n=sleep), scope, delay)
+            if s is None or s.elapsed.total_seconds() - c < margin:
+                return False
+        return True
 
 
 def time_sqli(session, pt, base, scope, delay, sleep):
@@ -657,30 +709,32 @@ def passive_checks(session, base_url, scope, delay, findings):
 
 def record_site(findings, url, vclass, conf, evidence):
     key = ("site", url, vclass, evidence[:50])
-    if key in findings:
-        return
-    findings[key] = {"type": vclass, "confidence": conf, "location": "site",
-                     "method": "-", "url": url, "param": "-",
-                     "evidence": evidence, "request": f"GET {url}"}
-    print(f"  [+] {conf.upper():6} {vclass:16} site @ {url} - {evidence}")
+    with _LOCK:
+        if key in findings:
+            return
+        findings[key] = {"type": vclass, "confidence": conf, "location": "site",
+                         "method": "-", "url": url, "param": "-",
+                         "evidence": evidence, "request": f"GET {url}"}
+        print(f"  [+] {conf.upper():6} {vclass:16} site @ {url} - {evidence}")
 
 
 def record(findings, pt, vclass, conf, evidence, value):
     key = (pt["loc"], pt["method"], pt["action"], pt["target"], vclass)
-    cur = findings.get(key)
-    if cur and RANK[cur["confidence"]] >= RANK[conf]:
-        return
-    findings[key] = {"type": vclass, "confidence": conf, "location": pt["loc"],
-                     "method": pt["method"], "url": pt["action"], "param": pt["target"],
-                     "evidence": evidence,
-                     "request": f'{pt["method"]} {pt["action"]} [{pt["loc"]}:{pt["target"]}={value}]'}
-    print(f"  [+] {conf.upper():6} {vclass:16} {pt['loc']}:{pt['target']} @ {pt['action']} - {evidence}")
+    with _LOCK:
+        cur = findings.get(key)
+        if cur and RANK[cur["confidence"]] >= RANK[conf]:
+            return
+        findings[key] = {"type": vclass, "confidence": conf, "location": pt["loc"],
+                         "method": pt["method"], "url": pt["action"], "param": pt["target"],
+                         "evidence": evidence,
+                         "request": f'{pt["method"]} {pt["action"]} [{pt["loc"]}:{pt["target"]}={value}]'}
+        print(f"  [+] {conf.upper():6} {vclass:16} {pt['loc']}:{pt['target']} @ {pt['action']} - {evidence}")
 
 
 def test_point(session, pt, scope, delay, findings, o):
     base = baseline(session, pt, scope, delay, o["samples"])
     if base is None:
-        return
+        return "no_baseline"
     sqli_hit = False
 
     er = error_sqli(session, pt, base, scope, delay)
@@ -746,11 +800,16 @@ def test_point(session, pt, scope, delay, findings, o):
             if errst or (big and not base["dynamic"]):
                 record(findings, pt, "anomaly", "low",
                        f"status {base['status']}->{q.status_code}, len {base['len']}->{len(q.content)}", "1'")
+    return "completed"
 
 
 def main():
     ap = argparse.ArgumentParser(description="mini_scanner 6.0 - detection-only web scanner (learning).")
-    ap.add_argument("target")
+    source = ap.add_mutually_exclusive_group(required=True)
+    source.add_argument("target", nargs="?")
+    source.add_argument("--evaluate", metavar="FINDINGS", help="Read saved findings offline without making requests")
+    ap.add_argument("--benchmark", metavar="JSON", help="Local labeled cases, surface inventory and auth review")
+    ap.add_argument("--metrics-out", metavar="JSON", help="Save a separate aggregate metrics report")
     ap.add_argument("--scope", action="append", default=[])
     ap.add_argument("--cookie", default="")
     ap.add_argument("--max-pages", type=int, default=50)
@@ -767,8 +826,28 @@ def main():
     ap.add_argument("--login-pass", default="")
     ap.add_argument("--login-userfield", default="username")
     ap.add_argument("--login-passfield", default="password")
+    ap.add_argument("--workers", type=int, default=1,
+                    help="Parallel workers for point testing (default 1; >1 is faster but raises request rate)")
     ap.add_argument("--out", default="findings.json")
     args = ap.parse_args()
+    try:
+        metrics.check_paths(args.evaluate if args.evaluate is not None else args.out,
+                            args.benchmark, args.metrics_out)
+        benchmark = metrics.Benchmark.from_file(args.benchmark, retain_surface=args.evaluate is None)
+        if args.evaluate is not None:
+            report = metrics.evaluate_file(args.evaluate, benchmark, DETECTABLE)
+            metrics.emit_report(report, args.metrics_out)
+            return
+    except (OSError, ValueError) as exc:
+        ap.error(str(exc))
+
+    if requests is None:
+        _load_dependencies()
+    if requests is None:
+        ap.error("Missing dependencies. Activate your venv or install requests and beautifulsoup4")
+    _STATS.update(requests=0, html_pages=0)
+    start = time.perf_counter()
+    cpu_start = time.process_time()
 
     host = urlparse(args.target).hostname
     if not host:
@@ -799,8 +878,10 @@ def main():
     findings = {}
     passive_checks(session, args.target, scope, args.delay, findings)
 
+    crawl_start = time.perf_counter()
     points = {(p["loc"], p["method"], p["action"], p["target"]): p
               for p in crawl(session, args.target, scope, args.delay, args.max_pages, findings)}
+    crawl_seconds = time.perf_counter() - crawl_start
     if args.render:
         for p in render_discover(args.target, session, scope).values():
             points.setdefault((p["loc"], p["method"], p["action"], p["target"]), p)
@@ -808,17 +889,47 @@ def main():
     print(f"\n[*] {len(points)} injection point(s). Probing (high/medium/low = confidence)...\n")
 
     o = {"samples": args.samples, "fast": args.fast, "time": not args.no_time, "sleep": args.sleep}
-    for pt in points:
-        test_point(session, pt, scope, args.delay, findings, o)
+
+    active_workers = peak_workers = 0
+
+    def run_pt(pt):
+        nonlocal active_workers, peak_workers
+        with _LOCK:
+            active_workers += 1
+            peak_workers = max(peak_workers, active_workers)
+        try:
+            return test_point(session, pt, scope, args.delay, findings, o)
+        except Exception as e:
+            print(f"  [!] error testing {pt.get('loc')}:{pt.get('target')}: {e}")
+            return "failed"
+        finally:
+            with _LOCK:
+                active_workers -= 1
+
+    workers = max(1, args.workers)
+    if workers == 1:
+        outcomes = [run_pt(pt) for pt in points]
+    else:
+        print(f"[*] testing with {workers} parallel workers (timing probes stay serialized)\n")
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            outcomes = list(ex.map(run_pt, points))
 
     out = sorted(findings.values(), key=lambda f: -RANK[f["confidence"]])
     with open(args.out, "w") as f:
         json.dump(out, f, indent=2)
 
-    highs = sum(1 for f in out if f["confidence"] == "high")
-    print(f"\n[*] Done. {len(out)} finding(s) ({highs} high-confidence) -> {args.out}")
-    if out:
-        print("    Confirm every finding by hand in Burp before reporting. High-confidence first.")
+    print(f"\n[*] Done. {len(out)} finding(s) -> {args.out}")
+    run = metrics.run_summary(
+        benchmark, points, outcomes, **_STATS, elapsed=time.perf_counter() - start,
+        cpu_seconds=time.process_time() - cpu_start, crawl_seconds=crawl_seconds,
+        workers=workers, peak_workers=peak_workers, max_pages=args.max_pages,
+        login_requested=bool(args.login_url and args.login_user),
+        cookie_supplied=bool(args.cookie), render_requested=args.render,
+    )
+    try:
+        metrics.emit_report(metrics.build_report(out, benchmark, DETECTABLE, run), args.metrics_out)
+    except (OSError, ValueError) as exc:
+        ap.error(str(exc))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,6 @@
+[
+  {"location":"param", "method":"GET", "url":"fixture:one",   "param":"a", "type":"alpha", "confidence":"high"},
+  {"location":"param", "method":"GET", "url":"fixture:two",   "param":"b", "type":"alpha", "confidence":"low"},
+  {"location":"param", "method":"GET", "url":"fixture:three", "param":"c", "type":"beta",  "confidence":"high"},
+  {"location":"param", "method":"GET", "url":"fixture:extra", "param":"z", "type":"beta",  "confidence":"medium"}
+]

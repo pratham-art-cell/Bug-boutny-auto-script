@@ -1,0 +1,24 @@
+{
+  "cases": [
+    {"location":"param", "method":"GET", "url":"fixture:one",   "param":"a", "type":"alpha", "vulnerable":true,  "cwe":"demo-A", "owasp":"demo-1"},
+    {"location":"param", "method":"GET", "url":"fixture:two",   "param":"b", "type":"alpha", "vulnerable":true,  "cwe":"demo-A", "owasp":"demo-1"},
+    {"location":"param", "method":"GET", "url":"fixture:three", "param":"c", "type":"beta",  "vulnerable":false},
+    {"location":"param", "method":"GET", "url":"fixture:four",  "param":"d", "type":"beta",  "vulnerable":true,  "cwe":"demo-B", "owasp":"demo-1"},
+    {"location":"param", "method":"GET", "url":"fixture:five",  "param":"e", "type":"beta",  "vulnerable":true,  "cwe":"demo-B", "owasp":"demo-1"},
+    {"location":"param", "method":"GET", "url":"fixture:six",   "param":"f", "type":"alpha", "vulnerable":false},
+    {"location":"param", "method":"GET", "url":"fixture:seven", "param":"g", "type":"alpha", "vulnerable":false},
+    {"location":"param", "method":"GET", "url":"fixture:eight", "param":"h", "type":"beta",  "vulnerable":false}
+  ],
+  "surface": [
+    {"location":"param", "method":"GET", "url":"fixture:one", "param":"a"},
+    {"location":"param", "method":"GET", "url":"fixture:one", "param":"b"},
+    {"location":"param", "method":"GET", "url":"fixture:two", "param":"b"},
+    {"location":"param", "method":"GET", "url":"fixture:three", "param":"c"},
+    {"location":"param", "method":"GET", "url":"fixture:four", "param":"d"},
+    {"location":"param", "method":"GET", "url":"fixture:five", "param":"e"},
+    {"location":"param", "method":"GET", "url":"fixture:six", "param":"f"},
+    {"location":"param", "method":"GET", "url":"fixture:seven", "param":"g"},
+    {"location":"param", "method":"GET", "url":"fixture:eight", "param":"h"}
+  ],
+  "auth": {"login":true, "session":false, "mfa":null, "multi_step":null}
+}
