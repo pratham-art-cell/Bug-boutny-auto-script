@@ -1,0 +1,144 @@
+# Scans your deployed app after each release (and on demand), compares the result with the scan
+# of the previous release, and fails when there are new findings at or above a severity.
+#
+# Nothing runs until BOTH variables are set:
+#
+#   Settings > Secrets and variables > Actions > Variables
+#     SCAN_TARGET      URL of the app to scan (a staging copy is recommended)
+#     SCAN_AUTHORIZED  "true" - only if you are permitted to test SCAN_TARGET
+#     SCAN_FAIL_ON     optional: severity that fails the run (default: high)
+#     SCAN_ARGS        optional extra options, e.g. "--safe --max-pages 100"
+#                      (split on spaces; values cannot contain spaces)
+#   Secrets
+#     SCAN_COOKIE      optional session cookie(s) for a scan of the pages behind the login
+#
+# The result of the scan (its exit code):
+#   0  finished, nothing new at or above SCAN_FAIL_ON
+#   1  new findings at or above SCAN_FAIL_ON
+#   2  a wrong option or address
+#   3  the target blocked the scanner
+#   4  the scan could not do its work, for example because the target did not answer
+# Everything except 0 fails the run.
+#
+# This workflow sees private data. Keep logins and evidence out of its output.
+name: Security scan of the released app
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write          # upload the findings to GitHub's Security page
+
+# Two scans at the same time would disturb each other (and the app).
+concurrency:
+  group: security-scan
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    if: vars.SCAN_TARGET != '' && vars.SCAN_AUTHORIZED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # The settings are passed on as environment variables. Written directly into the commands
+    # below, their text could be taken for a part of the command.
+    env:
+      SCAN_TARGET: ${{ vars.SCAN_TARGET }}
+      SCAN_ARGS: ${{ vars.SCAN_ARGS }}
+      SCAN_FAIL_ON: ${{ vars.SCAN_FAIL_ON || 'high' }}
+      SCAN_COOKIE: ${{ secrets.SCAN_COOKIE }}
+    steps:
+      # -- preparation ---------------------------------------------------------------------
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install (PyYAML is for the templates)
+        run: >-
+          python -m pip install
+          "$(grep '^requests==' requirements.txt | cut -d ' ' -f 1)"
+          "$(grep '^PyYAML==' requirements-optional.txt | cut -d ' ' -f 1)"
+
+      # -- the findings of the previous release, to tell new problems from known ones
+      - name: Previous release's findings
+        uses: actions/cache/restore@v4
+        with:
+          path: baseline
+          key: security-scan-${{ github.run_id }}
+          restore-keys: security-scan-
+
+      # -- the scan ------------------------------------------------------------------------
+      - name: Scan
+        id: scan
+        run: |
+          set +e
+          args=(--authorized --quiet --report-dir reports/scan --out reports/scan/findings.json
+                --max-time 3600 --on-block stop --templates templates --fail-on "$SCAN_FAIL_ON")
+          # compare with the previous release, if there is one
+          if [ -f baseline/findings.json ]; then
+            args+=(--compare baseline/findings.json --fail-on-new)
+          fi
+          # "env:NAME" makes the scanner read the cookie itself: a value on the command line
+          # can be seen by every program on the machine
+          if [ -n "$SCAN_COOKIE" ]; then
+            args+=(--cookie env:SCAN_COOKIE)
+          fi
+          # SCAN_ARGS is deliberately split into separate options
+          # shellcheck disable=SC2086
+          python mini_scanner.py "$SCAN_TARGET" "${args[@]}" $SCAN_ARGS
+          code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
+          # A complete scan (0 or 1) is what the next release is compared with. A scan that ran
+          # out of time knows less, so it only counts when there is nothing better yet.
+          if [ "$code" -le 1 ] && [ -f reports/scan/findings.json ]; then
+            stopped=$(python -c 'import json; print(json.load(open("reports/scan/scan.json"))["stopped_early"] or "")')
+            if [ -z "$stopped" ] || [ ! -f baseline/findings.json ]; then
+              mkdir -p baseline && cp reports/scan/findings.json baseline/findings.json
+              echo "save=1" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+          exit 0
+
+      # -- the results ---------------------------------------------------------------------
+      - name: Show the findings on GitHub's Security page
+        if: always() && hashFiles('reports/scan/report.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: reports/scan/report.sarif
+          category: mini_scanner
+      - name: Keep the reports
+        if: always() && hashFiles('reports/scan/**') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-scan-${{ github.run_number }}
+          # Only these two files. The rest of the folder holds cookies, stored requests and raw
+          # evidence, which must stay on this machine.
+          path: |
+            reports/scan/report.md
+            reports/scan/report.sarif
+          retention-days: 30
+      - name: Remember this scan for the next release
+        if: steps.scan.outputs.save == '1'
+        uses: actions/cache/save@v4
+        with:
+          path: baseline
+          key: security-scan-${{ github.run_id }}
+      # -- last step: fail when the scan did not end with 0
+      - name: Result
+        if: steps.scan.outputs.code != '0'
+        env:
+          CODE: ${{ steps.scan.outputs.code }}
+        run: |
+          case "$CODE" in
+            1) echo "New findings at or above $SCAN_FAIL_ON - see the report." ;;
+            2) echo "A wrong option or address - see the output of the scan." ;;
+            3) echo "The target blocked the scanner - see the output of the scan." ;;
+            4) echo "The scan could not do its work - see the output of the scan." ;;
+            *) echo "The scan ended with code $CODE." ;;
+          esac
+          exit 1

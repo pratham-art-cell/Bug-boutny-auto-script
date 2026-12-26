@@ -1,0 +1,51 @@
+# Finds a downloadable .env file: the place where many programs keep their passwords.
+# Such a file may contain live passwords. Never publish a captured file or its values.
+
+# The name of this template. It appears in the report as the finding's origin.
+id: dotenv-exposure
+
+# What the report says about the finding: title, severity, explanation, advice.
+info:
+  name: Environment file (.env) exposed
+  author: mini_scanner
+  severity: high
+  description: A .env file with configuration values (often passwords and API keys) is downloadable.
+  remediation: Remove the file from the web root and rotate every secret it contained.
+  classification:
+    cwe-id: CWE-538
+    cvss-metrics: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N
+  tags: exposure,config,secrets
+
+# One request for the file.
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/.env"
+
+    # When is it a finding? All three must be true ("and"):
+    matchers-condition: and
+    matchers:
+      # 1. a line looks like NAME=value,
+      - type: regex
+        part: body
+        regex:
+          - "(?m)^[A-Z][A-Z0-9_]{2,}=\\S"
+      # 2. the answer is not a web page (many sites answer every address with their start page),
+      - type: word
+        part: header
+        negative: true
+        words:
+          - "text/html"
+      # 3. and the status is 200.
+      - type: status
+        status:
+          - 200
+
+    # What to show as proof: only the names of the settings, never their values.
+    extractors:
+      - type: regex
+        part: body
+        name: keys
+        regex:
+          - "(?m)^([A-Z][A-Z0-9_]{2,})="
+        group: 1

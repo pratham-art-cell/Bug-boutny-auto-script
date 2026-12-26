@@ -1,0 +1,8 @@
+# Packages for optional features of mini_scanner.py. Without one of them the scanner still
+# works, and says which feature it had to leave out. Install them with:
+#   pip install -r requirements-optional.txt
+#   python -m playwright install chromium      # once, downloads the browser for playwright
+
+PyYAML==6.0.5             # --templates (Nuclei-style YAML files), API descriptions in YAML
+cryptography==51.0.1      # --oast interactsh (its answers are encrypted)
+playwright==1.66.1        # --render, --browser-checks and --browser-login (a real browser)

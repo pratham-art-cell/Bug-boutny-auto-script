@@ -1,0 +1,60 @@
+# All tests, with every optional package and a browser, and the search for mistakes in the code.
+# All targets are local: the practice sites in testapp/ on 127.0.0.1.
+name: All tests
+
+# When does it run? "workflow_dispatch" adds a button on the Actions page.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+# The jobs may read the code and nothing else.
+permissions:
+  contents: read
+
+jobs:
+  # -- does the scanner find every planted hole, and nothing else? ---------------------------
+  detectors:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # -- requirements.txt: all scripts; requirements-optional.txt: templates, callbacks, browser
+      - name: Install everything
+        run: |
+          python -m pip install -r requirements.txt -r requirements-optional.txt
+          python -m playwright install --with-deps chromium
+
+      # -- one after the other: slower than run_tests.py, but the measured waiting times of the
+      #    time-based checks are not disturbed on a small machine
+      - name: Run every test (detectors, safety, AI agents, browser checks)
+        run: python -m unittest discover -v
+
+  # -- the same check that Pylance does in VS Code -------------------------------------------
+  types:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # -- Pyright looks into the installed packages to know their functions
+      - name: Install everything
+        run: python -m pip install -r requirements.txt -r requirements-optional.txt
+
+      # -- a fixed version, so that a new release of Pyright cannot fail this job by surprise
+      - name: Find mistakes in all files (Pyright)
+        run: npx --yes pyright@1.1.414 --pythonpath "$(which python)"

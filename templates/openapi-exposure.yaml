@@ -1,0 +1,48 @@
+# Finds the description of an API. It may be public by design: check who is meant to read it
+# before you call it a problem.
+# Tip: save such a description and scan everything in it with --import FILE.
+
+# The name of this template. It appears in the report as the finding's origin.
+id: openapi-exposure
+
+# What the report says about the finding: title, severity, explanation, advice.
+info:
+  name: OpenAPI / Swagger description served publicly
+  author: mini_scanner
+  severity: info
+  description: The API description lists every endpoint and parameter. Fine for public APIs; review for internal ones.
+  remediation: Serve the description only to authenticated developers if the API is not public.
+  classification:
+    cwe-id: CWE-200
+  tags: exposure,api,swagger,openapi
+
+# The usual addresses, one after the other. The first hit is enough.
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/openapi.json"
+      - "{{BaseURL}}/swagger.json"
+      - "{{BaseURL}}/v2/api-docs"
+      - "{{BaseURL}}/v3/api-docs"
+    stop-at-first-match: true
+
+    # When is it a finding? Both must be true ("and"): the version line of such a file is there,
+    # and the status is 200.
+    matchers-condition: and
+    matchers:
+      - type: regex
+        part: body
+        regex:
+          - "\"(openapi|swagger)\"\\s*:\\s*\"[23]"
+      - type: status
+        status:
+          - 200
+
+    # What to show as proof: the version of the format.
+    extractors:
+      - type: regex
+        part: body
+        name: version
+        regex:
+          - "\"(?:openapi|swagger)\"\\s*:\\s*\"([0-9.]+)\""
+        group: 1

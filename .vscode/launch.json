@@ -1,0 +1,54 @@
+{
+  // Start a script with the debugger: Run and Debug (Ctrl+Shift+D), choose one, press F5.
+  // Click left of a line number to set a red point: the script stops there and shows all values.
+  "version": "0.2.0",
+  "configurations": [
+    {
+      // Asks for the address, the permission and the speed.
+      "name": "Scan a site (asks for the address)",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/mini_scanner.py",
+      "console": "integratedTerminal"
+    },
+    {
+      // VS Code asks for the options, for example:
+      // https://staging.example/ --authorized --speed normal --checks xss
+      "name": "Scan with my own options",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/mini_scanner.py",
+      "args": "${command:pickArgs}",
+      "console": "integratedTerminal"
+    },
+    {
+      // Starts the shop with planted holes on this computer, then scans it.
+      "name": "Practice: scan the test shop",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/mini_scanner.py",
+      "args": ["http://127.0.0.1:8899/", "--authorized", "--speed", "fast", "--sleep", "2"],
+      "preLaunchTask": "Practice: start the test shop",
+      "console": "integratedTerminal"
+    },
+    {
+      // Any script: open it, then press F5. VS Code asks for its options (may stay empty).
+      "name": "The open file",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${file}",
+      "args": "${command:pickArgs}",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    },
+    {
+      // Used by "Debug Test" in the Testing panel. It may also stop inside installed packages.
+      "name": "Debug one test",
+      "type": "debugpy",
+      "request": "launch",
+      "purpose": ["debug-test"],
+      "justMyCode": false,
+      "console": "integratedTerminal"
+    }
+  ]
+}

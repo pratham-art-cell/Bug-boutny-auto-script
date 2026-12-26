@@ -1,0 +1,38 @@
+# Finds a forgotten phpinfo() page. It lists all settings of the server, sometimes with
+# passwords, so restrict access to any saved evidence.
+
+# The name of this template. It appears in the report as the finding's origin.
+id: phpinfo-exposure
+
+# What the report says about the finding: title, severity, explanation, advice.
+info:
+  name: phpinfo() page exposed
+  author: mini_scanner
+  severity: low
+  description: A phpinfo() page reveals the PHP version, modules, paths and environment variables.
+  remediation: Delete the phpinfo page from production.
+  classification:
+    cwe-id: CWE-200
+  tags: exposure,php,debug
+
+# Two usual names of the page. The first hit is enough.
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/phpinfo.php"
+      - "{{BaseURL}}/info.php"
+    stop-at-first-match: true
+
+    # When is it a finding? The page contains both texts (inner "condition: and"), and the
+    # status is 200 (outer "matchers-condition: and").
+    matchers-condition: and
+    matchers:
+      - type: word
+        part: body
+        words:
+          - "PHP Version"
+          - "phpinfo()"
+        condition: and
+      - type: status
+        status:
+          - 200

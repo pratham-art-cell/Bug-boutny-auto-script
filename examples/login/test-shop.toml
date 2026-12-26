@@ -1,0 +1,41 @@
+# A login in three steps, made for the practice shop of this project (testapp/vulnapp.py).
+# Every part of the format is explained in docs/LOGIN.md. Try it out:
+#
+#   python testapp/vulnapp.py                    (in a second terminal)
+#
+#   python mini_scanner.py http://127.0.0.1:8899/ --authorized --speed fast ^
+#       --login-script examples/login/test-shop.toml ^
+#       --login-user alice --login-pass alice123 --totp-secret JBSWY3DPEHPK3PXP
+#
+# (^ continues a line in the Windows command prompt; use ` in PowerShell and \ in bash.)
+
+# -- step 1: open the login page and read the hidden token out of its form
+[[steps]]
+name = "open the login page"
+url = "http://127.0.0.1:8899/login"
+
+# The part in round brackets is kept under the name "token".
+[steps.extract]
+token = 'name="csrf_token" value="([^"]+)"'
+
+# -- step 2: send user name, password and the token
+[[steps]]
+name = "send user name and password"
+method = "POST"
+url = "/login"                          # continues on the same site
+expect = "otp_code"                     # the next page asks for the one-time code
+
+[steps.form]
+csrf_token = "{{token}}"
+username = "{{user}}"                   # from --login-user
+password = "{{pass}}"                   # from --login-pass
+
+# -- step 3: send the one-time code
+[[steps]]
+name = "send the one-time code"
+method = "POST"
+url = "/login/otp"
+expect = "Logged in as"                 # without this text the login counts as failed
+
+[steps.form]
+otp_code = "{{totp}}"                   # calculated from --totp-secret

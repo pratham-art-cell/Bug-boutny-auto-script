@@ -1,8 +1,33 @@
+# Files that Git must not store. Everything here is private, or can be made again.
+
+# -- secrets: logins and session cookies
 .env
+
+# -- results of scans: they can contain private data of the tested site
+reports/
 results.csv
 findings.json
+findings.jsonl
+evidence.jsonl
+progress.jsonl
+requests.jsonl
+requests.jsonl.gz
+report.md
+report.sarif
+scan.json
+state.json
+crawl.json
+comparison.json
+
+# -- Python: caches and installed packages
 __pycache__/
 *.pyc
 venv/
 .venv/
-.vscode/
+
+# -- VS Code: only the shared settings, tasks and debugger entries are stored
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json

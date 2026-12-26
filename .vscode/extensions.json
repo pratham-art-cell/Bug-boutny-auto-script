@@ -1,0 +1,11 @@
+{
+  // VS Code offers to install these when somebody opens the folder for the first time.
+  "recommendations": [
+    // Runs scripts and shows the tests
+    "ms-python.python",
+    // Finds mistakes while you type (the Problems panel)
+    "ms-python.vscode-pylance",
+    // Stops a script at any line and shows its values
+    "ms-python.debugpy"
+  ]
+}

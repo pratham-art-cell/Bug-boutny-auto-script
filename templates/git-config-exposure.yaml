@@ -1,0 +1,43 @@
+# Finds a downloadable .git folder: with it, anybody can often rebuild the source code.
+# The file may name private servers or contain a login. Remove both before sharing results.
+
+# The name of this template. It appears in the report as the finding's origin.
+id: git-config-exposure
+
+# What the report says about the finding: title, severity, explanation, advice, sources.
+info:
+  name: Git repository config exposed
+  author: mini_scanner
+  severity: medium
+  description: The .git/config file is downloadable, so the source code history may be too.
+  remediation: Block access to /.git/ in the web server, or deploy without the .git folder.
+  reference:
+    - https://owasp.org/www-project-web-security-testing-guide/
+  classification:
+    cwe-id: CWE-538
+    cvss-metrics: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N
+  tags: exposure,git,config
+
+# One request for the settings file of the repository. Nothing else is downloaded.
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/.git/config"
+
+    # When is it a finding? All three must be true ("and"):
+    matchers-condition: and
+    matchers:
+      # 1. the section that every such file starts with,
+      - type: word
+        part: body
+        words:
+          - "[core]"
+      # 2. a second typical line, so that a page about Git is not mistaken for the file,
+      - type: regex
+        part: body
+        regex:
+          - "repositoryformatversion|\\[remote "
+      # 3. and the status is 200.
+      - type: status
+        status:
+          - 200

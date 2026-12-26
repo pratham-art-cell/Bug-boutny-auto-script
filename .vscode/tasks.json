@@ -1,0 +1,104 @@
+{
+  // Things to start with a click: menu Terminal > Run Task...
+  // Ctrl+Shift+B starts the first one. "Run Test Task" in the same menu starts all tests.
+  "version": "2.0.0",
+  "tasks": [
+    // -- scanning ----------------------------------------------------------------------------
+    {
+      // Asks for the address, the permission and the speed. The report is in reports/.
+      "label": "Scan a site (asks for the address)",
+      "detail": "Only scan sites that you own or may test",
+      "type": "process",
+      "command": "${command:python.interpreterPath}",
+      "args": ["mini_scanner.py"],
+      "group": { "kind": "build", "isDefault": true },
+      "presentation": { "focus": true, "panel": "dedicated" },
+      "problemMatcher": []
+    },
+    {
+      // A shop with planted security holes. It only answers on this computer.
+      // It runs until you close its terminal.
+      "label": "Practice: start the test shop",
+      "detail": "testapp/vulnapp.py on http://127.0.0.1:8899/",
+      "type": "process",
+      "command": "${command:python.interpreterPath}",
+      "args": ["testapp/vulnapp.py", "--port", "8899"],
+      "isBackground": true,
+      "presentation": { "panel": "dedicated" },
+      // VS Code waits for the line "vulnapp on http://..." before it starts the scan below.
+      "problemMatcher": {
+        "pattern": { "regexp": "^(Error|OSError|PermissionError): (.*)$", "message": 2 },
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "^starting$",
+          "endsPattern": "vulnapp on http|Error:"
+        }
+      }
+    },
+    {
+      // Starts the shop first, then finds its holes in a few seconds.
+      "label": "Practice: scan the test shop",
+      "detail": "Shows what a scan and its report look like",
+      "type": "process",
+      "command": "${command:python.interpreterPath}",
+      "args": ["mini_scanner.py", "http://127.0.0.1:8899/", "--authorized", "--speed", "fast", "--sleep", "2"],
+      "dependsOn": ["Practice: start the test shop"],
+      "presentation": { "focus": true, "panel": "dedicated" },
+      "problemMatcher": []
+    },
+
+    // -- tests -------------------------------------------------------------------------------
+    {
+      "label": "Tests: all",
+      "detail": "Several parts at the same time, about a minute",
+      "type": "process",
+      "command": "${command:python.interpreterPath}",
+      "args": ["run_tests.py"],
+      "group": { "kind": "test", "isDefault": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "Tests: quick",
+      "detail": "Without whole scans and browsers",
+      "type": "process",
+      "command": "${command:python.interpreterPath}",
+      "args": ["run_tests.py", "quick"],
+      "group": "test",
+      "problemMatcher": []
+    },
+
+    // -- finding mistakes ----------------------------------------------------------------------
+    {
+      // The same engine as Pylance, but for the whole project at once. Needs Node.js.
+      // Each mistake appears in the Problems panel; a click leads to the line.
+      "label": "Find mistakes in all files (Pyright)",
+      "detail": "The same check runs on GitHub",
+      "type": "shell",
+      "command": "npx --yes pyright",
+      "group": "test",
+      "problemMatcher": {
+        "owner": "pyright",
+        "fileLocation": "absolute",
+        "pattern": {
+          // path:line:column - error: message
+          "regexp": "^\\s+(.+):(\\d+):(\\d+) - (error|warning|information): (.*)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "severity": 4,
+          "message": 5
+        }
+      }
+    },
+
+    // -- measuring ---------------------------------------------------------------------------
+    {
+      "label": "Measure speed, memory and accuracy",
+      "detail": "bench_scan.py, less than a minute",
+      "type": "process",
+      "command": "${command:python.interpreterPath}",
+      "args": ["bench_scan.py"],
+      "problemMatcher": []
+    }
+  ]
+}

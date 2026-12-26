@@ -1,0 +1,34 @@
+# Finds Apache's status page when everybody can open it.
+# The page shows requests of other visitors, so keep captured values out of public reports.
+
+# The name of this template. It appears in the report as the finding's origin.
+id: apache-server-status
+
+# What the report says about the finding: title, severity, explanation, advice.
+info:
+  name: Apache server-status page exposed
+  author: mini_scanner
+  severity: low
+  description: mod_status shows live requests, client addresses and URLs (which may carry tokens).
+  remediation: Restrict /server-status to localhost or an admin network.
+  classification:
+    cwe-id: CWE-200
+  tags: exposure,apache,misconfig
+
+# One request for the usual address of the page.
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/server-status"
+
+    # When is it a finding? Both must be true ("and"): the title of the page is there, and the
+    # status is 200. A page that only links to the status page does not count.
+    matchers-condition: and
+    matchers:
+      - type: word
+        part: body
+        words:
+          - "Apache Server Status"
+      - type: status
+        status:
+          - 200

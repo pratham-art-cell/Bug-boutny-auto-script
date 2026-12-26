@@ -1,0 +1,32 @@
+{
+  // Settings for Pylance (the VS Code Python extension) and for the same engine on the
+  // command line: npx pyright
+  // Both read this file, so the editor and the terminal always report the same problems.
+
+  // Check every script in the project ...
+  "include": ["."],
+
+  // ... but not installed packages, caches or scan results. Skipping them is what keeps the
+  // analysis quick.
+  "exclude": [".venv", ".git", "**/__pycache__", "reports", "node_modules"],
+
+  // Use the project's own virtual environment, and let the tests import testapp/*.py directly.
+  "venvPath": ".",
+  "venv": ".venv",
+  "extraPaths": [".", "testapp"],
+
+  // "standard" finds real mistakes (wrong names, wrong arguments, missing returns) without
+  // asking for type annotations everywhere.
+  "typeCheckingMode": "standard",
+  "pythonVersion": "3.11",
+
+  // "all" also checks the Windows-only and Linux-only branches, whatever system you use.
+  "pythonPlatform": "All",
+
+  // Things worth seeing in the Problems panel that "standard" leaves out.
+  "reportUnusedImport": "warning",
+  "reportUnusedVariable": "warning",
+  "reportDuplicateImport": "warning",
+  "reportUnnecessaryComparison": "warning",
+  "reportUnnecessaryContains": "warning"
+}

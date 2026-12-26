@@ -1,0 +1,42 @@
+# Quick tests, on every push and pull request. Only one package is installed, which also proves
+# that the scanner works without the optional ones.
+# The tests use saved data and small servers on 127.0.0.1. They need no target and no login.
+name: Quick tests
+
+# When does it run? "workflow_dispatch" adds a button on the Actions page.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+# The job may read the code and nothing else.
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # -- get the code, without leaving a GitHub token on the disk
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # -- the version number comes from requirements.txt, so it is written in one place only
+      - name: Install the only package the scanner needs
+        run: python -m pip install "$(grep '^requests==' requirements.txt | cut -d ' ' -f 1)"
+
+      # -- tests that need another package say so and are skipped; the other workflow runs them
+      - name: Run the quick tests
+        run: python run_tests.py quick
+
+      # -- the review of an MCP tool list, with the example files
+      - name: Review the example MCP inventory
+        run: python mini_scanner.py --mcp-file examples/review/tools.json --agent-log examples/review/calls.ndjson --report-dir reports/review

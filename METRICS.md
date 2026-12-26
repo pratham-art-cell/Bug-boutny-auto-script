@@ -1,5 +1,9 @@
 # Scanner metrics
 
+How to score saved findings against known answers, without sending a request. The code is in [scan_metrics.py](scan_metrics.py).
+
+Two other questions have their own scripts: `python bench_scan.py` measures the speed, memory and accuracy of the scanner on the practice sites of this project, and `python bench_reports.py` measures the writing of reports.
+
 ## Try the offline example
 
 From the project directory, run
@@ -33,6 +37,8 @@ Use [benchmark.json](examples/metrics/benchmark.json) as the template. Each sect
 - **surface** lists the complete reference inventory of input points in scope. Each row has `location`, `method`, `url` and `param`. The inventory is used only for counting matches. Its entries never become scan targets.
 - **auth** records reviewer observations for the run. Use `true` for passed, `false` for failed and `null` for unverified. Omit inapplicable checks. Coverage counts reviewed checks divided by all applicable checks. A login option or a supplied cookie gives no assurance that an authenticated session worked.
 
+Use each JSON field name once per object in both the benchmark and predictions. Duplicate fields can silently change which case a record describes, so the offline reader rejects the file and preserves any previous metrics output.
+
 The case key combines the four point fields with `type`. Use exactly the strings in the saved findings format, including the `-` placeholders for site-level findings. Only HTTP method casing is normalized. Repeated predictions for one key count once in the confusion matrix. Duplicate benchmark keys are rejected. Separate roles or business rules that share the same key into different evaluations.
 
 Scores cover the entire labeled set. A missing alert is a false negative on a positive case and a true negative on a negative case, even when the point was never reached. Read the coverage figures alongside the scores. A high-confidence alert can still be a false positive.
@@ -45,7 +51,7 @@ The existing scanner prints a summary after a run. The same `--benchmark` and `-
 
 | Measurement | What is counted |
 | --- | --- |
-| Point coverage | Fraction of inventory points discovered and fraction that reached the end of the configured checks. A missing baseline or an exception excludes a point from the completed count. Completion does not guarantee every individual request succeeded. |
+| Point coverage | Each distinct inventory point counts once. A point counts as tested if any observation completed. A later failure cannot erase that completion. Completion does not guarantee every individual request succeeded. |
 | Endpoint coverage | Distinct method and URL pairs with at least one matching inventoried point discovered or completed. Use point coverage to see partial testing within endpoints. |
 | Requests per second | Python HTTP attempts including retries, divided by elapsed run time. Browser traffic is excluded. |
 | Pages per minute | HTML responses processed by the crawler divided by crawl time in minutes. |
@@ -54,4 +60,4 @@ The existing scanner prints a summary after a run. The same `--benchmark` and `-
 
 Compare results on the same labeled set and scope. A shift in precision or recall can reflect differences in coverage or labels. These figures cannot establish that access control, business rules or multi-step workflows are correct. Those need independent review.
 
-Run `python -m unittest -v` to check the offline examples and simulated runs.
+Run `python run_tests.py metrics` to check the offline examples and simulated runs.

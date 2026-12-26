@@ -1,0 +1,47 @@
+# Finds the two Apache versions with a famous path traversal hole - by their version label only.
+# A label is a clue, not a proof: some Linux distributions repair the hole and keep the old
+# number. That is why the finding is "medium confidence".
+
+# The name of this template. It appears in the report as the finding's origin.
+id: apache-2449-banner
+
+# What the report says about the finding: title, severity, explanation, advice, sources.
+info:
+  name: Apache HTTP Server 2.4.49 / 2.4.50 (path traversal and RCE)
+  author: mini_scanner
+  severity: high
+  description: >
+    The Server header reports Apache 2.4.49 or 2.4.50, which are affected by
+    CVE-2021-41773 / CVE-2021-42013 (path traversal, and code execution when
+    mod_cgi is enabled). Version-banner match only: no traversal is attempted,
+    so the finding is medium confidence until verified.
+  remediation: Upgrade Apache HTTP Server to 2.4.51 or later.
+  reference:
+    - https://httpd.apache.org/security/vulnerabilities_24.html
+  classification:
+    cve-id: CVE-2021-41773
+    cwe-id: CWE-22
+    cvss-metrics: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N
+  # With --template-tags cve only templates that have this word here are used.
+  tags: cve,apache,version
+
+# One ordinary request for the start page. {{BaseURL}} is the address given to the scanner.
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/"
+
+    # When is it a finding? When the answer's headers name one of the two versions.
+    matchers:
+      - type: dsl
+        dsl:
+          - 'contains(tolower(header), "apache/2.4.49") || contains(tolower(header), "apache/2.4.50")'
+
+    # What to show as proof: the text after "Server:". group 1 = the part in round brackets.
+    extractors:
+      - type: regex
+        part: header
+        name: server
+        regex:
+          - "(?i)Server:\\s*([^\\r\\n]+)"
+        group: 1
